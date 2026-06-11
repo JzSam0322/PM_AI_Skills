@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 from pathlib import Path
 
@@ -53,6 +54,7 @@ def main() -> None:
         .replace("__DOCUMENT_TITLE_JSON__", script_json(title))
         .replace("__PROTOTYPE_HTML_JSON__", script_json(prototype))
         .replace("__INITIAL_SPEC_JSON__", script_json(spec))
+        .replace("__BUILD_TIME_JSON__", script_json(datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
     )
     Path(args.output).write_text(output, encoding="utf-8")
 

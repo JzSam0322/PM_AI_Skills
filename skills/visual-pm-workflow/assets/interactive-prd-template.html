@@ -84,7 +84,12 @@
       <header class="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
         <div class="min-w-0">
           <h1 id="docTitle" class="truncate text-sm font-semibold">Interactive PRD</h1>
-          <p class="text-xs text-slate-500">原型铺满左侧画布；点击编号标注会定位到右侧 PRD 文档对应段落。</p>
+          <p class="flex flex-wrap items-center gap-1 text-xs text-slate-500">
+            <span>产品经理：</span>
+            <input id="pmNameInput" class="h-5 w-24 rounded border border-transparent bg-transparent px-1 text-xs text-slate-700 outline-none hover:border-slate-300 focus:border-blue-400 focus:bg-white" value="XXX" aria-label="产品经理名称" />
+            <span>，修改时间：</span>
+            <span id="updatedAtText">--</span>
+          </p>
         </div>
         <div class="flex items-center gap-2">
           <button id="toggleAnnotationsBtn" class="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50">隐藏标注</button>
@@ -147,10 +152,13 @@
   </div>
 
   <script>
-    const DOCUMENT_TITLE = __DOCUMENT_TITLE_JSON__;
+    const RAW_DOCUMENT_TITLE = __DOCUMENT_TITLE_JSON__;
+    const DOCUMENT_TITLE = cleanDocumentTitle(RAW_DOCUMENT_TITLE);
     const PROTOTYPE_HTML = __PROTOTYPE_HTML_JSON__;
     const INITIAL_SPEC = __INITIAL_SPEC_JSON__;
+    const BUILD_TIME = __BUILD_TIME_JSON__;
     const storageKey = `visual-pm-prd:${DOCUMENT_TITLE}`;
+    const legacyStorageKey = `visual-pm-prd:${RAW_DOCUMENT_TITLE}`;
 
     const $ = (id) => document.getElementById(id);
     const state = loadState();
@@ -162,6 +170,14 @@
     let currentPrototypeContext = { pageId: '', pageLabel: '' };
     let prototypeContextSignature = '';
     const richSelections = new WeakMap();
+    const LOGIC_CARD_TYPES = [
+      { key: 'feature', label: '功能说明', placeholder: '说明这个功能要解决什么问题、谁来操作、成功后产生什么业务结果。' },
+      { key: 'fields', label: '字段说明', placeholder: '用中文描述页面字段、含义、是否必填、展示规则和枚举选项。' },
+      { key: 'rules', label: '业务规则', placeholder: '说明校验、权限、状态流转、数量限制、优先级或同步规则。' },
+      { key: 'defaults', label: '默认/空状态', placeholder: '说明默认值、空状态、禁用状态、加载中和初始化逻辑；没有则可不添加。' },
+      { key: 'api', label: '接口/数据', placeholder: '说明接口用途、入参、出参、错误码、刷新策略或数据表映射。' },
+      { key: 'exceptions', label: '异常与兜底', placeholder: '说明失败、超时、无权限、无数据、重复提交等兜底处理。' }
+    ];
 
     document.title = DOCUMENT_TITLE;
     $('docTitle').textContent = DOCUMENT_TITLE;
@@ -175,7 +191,7 @@
 
     function loadState() {
       try {
-        const saved = localStorage.getItem(storageKey);
+        const saved = localStorage.getItem(storageKey) || (legacyStorageKey !== storageKey ? localStorage.getItem(legacyStorageKey) : null);
         if (saved) {
           const savedSpec = normalizeSpec(JSON.parse(saved));
           const migrated = migrateSavedAnnotationScopes(savedSpec);
@@ -187,7 +203,10 @@
     }
 
     function normalizeSpec(spec) {
-      spec.title = spec.title || DOCUMENT_TITLE || 'Interactive PRD';
+      spec.title = cleanDocumentTitle(spec.title || DOCUMENT_TITLE || 'Interactive PRD');
+      spec.meta = spec.meta || {};
+      spec.meta.productManager = spec.meta.productManager || spec.productManager || 'XXX';
+      spec.meta.updatedAt = spec.meta.updatedAt || spec.updatedAt || BUILD_TIME || formatTimestamp(new Date());
       spec.global = spec.global || {};
       spec.global.background = spec.global.background || '';
       spec.global.goals = spec.global.goals || '';
@@ -216,8 +235,40 @@
       ann.fields = ann.fields || sections.fields || '';
       ann.defaults = ann.defaults || sections.defaults || '';
       ann.api = ann.api || sections.api || '';
+      ann.logicCards = normalizeLogicCards(ann);
       delete ann.sections;
       return ann;
+    }
+
+    function cardTypeMeta(type) {
+      return LOGIC_CARD_TYPES.find(item => item.key === type) || LOGIC_CARD_TYPES[0];
+    }
+
+    function normalizeLogicCards(ann) {
+      const existing = Array.isArray(ann.logicCards) ? ann.logicCards : [];
+      const cards = existing
+        .filter(card => card && (card.content || card.title || card.type))
+        .map((card, index) => ({
+          id: card.id || `${ann.id || 'ann'}-logic-${index + 1}`,
+          type: card.type || 'feature',
+          title: card.title || cardTypeMeta(card.type || 'feature').label,
+          content: card.content || ''
+        }));
+      if (cards.length) return cards;
+      const legacy = [
+        ['feature', '功能说明', ann.requirement],
+        ['fields', '字段说明', ann.fields],
+        ['defaults', '默认/空状态', ann.defaults],
+        ['api', '接口/数据', ann.api]
+      ];
+      return legacy
+        .filter(([, , content]) => String(content || '').trim())
+        .map(([type, title, content], index) => ({
+          id: `${ann.id || 'ann'}-logic-${index + 1}`,
+          type,
+          title,
+          content
+        }));
     }
 
     function migrateSavedAnnotationScopes(spec) {
@@ -256,6 +307,10 @@
         }
         if (ann.prd) {
           delete ann.prd;
+          changed = true;
+        }
+        if (!Array.isArray(ann.logicCards) || !ann.logicCards.length) {
+          ann.logicCards = normalizeLogicCards(ann);
           changed = true;
         }
       });
@@ -363,6 +418,9 @@
     }
 
     function persist(message = '已保存。') {
+      state.meta = state.meta || {};
+      state.meta.updatedAt = formatTimestamp(new Date());
+      updateDocumentMeta();
       localStorage.setItem(storageKey, JSON.stringify(state));
       $('status').textContent = message;
       window.clearTimeout(persist._timer);
@@ -514,6 +572,7 @@
 
     function annotationCard(ann) {
       const number = annotationNumber(ann);
+      const options = LOGIC_CARD_TYPES.map(type => `<option value="${escapeAttr(type.key)}">${escapeHtml(type.label)}</option>`).join('');
       return `
         <section id="prd-ann-${escapeAttr(ann.id)}" class="prd-anchor rounded-lg border border-slate-200 bg-white p-4" data-annotation-id="${escapeAttr(ann.id)}">
           <div class="mb-3 flex items-start justify-between gap-3">
@@ -525,23 +584,45 @@
             </div>
             <button data-action="delete" class="shrink-0 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50">删除</button>
           </div>
-          <label class="block">
-            <span class="text-sm font-semibold text-slate-700">需求</span>
-            <textarea data-field="requirement" class="mt-1 min-h-28 w-full rounded-md border border-slate-300 px-3 py-2 text-sm leading-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">${escapeHtml(ann.requirement || '')}</textarea>
-          </label>
-          <label class="mt-3 block">
-            <span class="text-sm font-semibold text-slate-700">字段</span>
-            <textarea data-field="fields" class="mt-1 min-h-24 w-full rounded-md border border-slate-300 px-3 py-2 text-sm leading-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">${escapeHtml(ann.fields || '')}</textarea>
-          </label>
-          <label class="mt-3 block">
-            <span class="text-sm font-semibold text-slate-700">默认值</span>
-            <textarea data-field="defaults" class="mt-1 min-h-20 w-full rounded-md border border-slate-300 px-3 py-2 text-sm leading-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">${escapeHtml(ann.defaults || '')}</textarea>
-          </label>
-          <label class="mt-3 block">
-            <span class="text-sm font-semibold text-slate-700">接口</span>
-            <textarea data-field="api" class="mt-1 min-h-24 w-full rounded-md border border-slate-300 px-3 py-2 text-sm leading-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">${escapeHtml(ann.api || '')}</textarea>
-          </label>
+          <div class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="text-sm font-semibold text-slate-700">功能逻辑卡片</div>
+                <p class="mt-0.5 text-xs text-slate-500">按需添加维护；没有默认值、接口或异常逻辑时，可以不添加对应卡片。</p>
+              </div>
+              <div class="flex shrink-0 items-center gap-2">
+                <select data-action="logic-card-type" class="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-600">${options}</select>
+                <button data-action="add-logic-card" class="h-8 rounded-md bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-800">添加卡片</button>
+              </div>
+            </div>
+            <div class="mt-3 space-y-3" data-logic-cards>
+              ${logicCardsHtml(ann)}
+            </div>
+          </div>
         </section>
+      `;
+    }
+
+    function logicCardsHtml(ann) {
+      const cards = Array.isArray(ann.logicCards) ? ann.logicCards : [];
+      if (!cards.length) {
+        return `<div class="rounded-md border border-dashed border-slate-300 bg-white px-3 py-4 text-center text-xs text-slate-500">暂无功能逻辑卡片，可按需添加。</div>`;
+      }
+      return cards.map(card => logicCardHtml(card)).join('');
+    }
+
+    function logicCardHtml(card) {
+      const typeOptions = LOGIC_CARD_TYPES.map(type => `<option value="${escapeAttr(type.key)}" ${type.key === card.type ? 'selected' : ''}>${escapeHtml(type.label)}</option>`).join('');
+      const meta = cardTypeMeta(card.type);
+      return `
+        <div class="rounded-lg border border-slate-200 bg-white p-3" data-logic-card-id="${escapeAttr(card.id)}">
+          <div class="mb-2 flex items-center gap-2">
+            <select data-card-field="type" class="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-600">${typeOptions}</select>
+            <input data-card-field="title" value="${escapeAttr(card.title || meta.label)}" class="h-8 min-w-0 flex-1 rounded-md border border-slate-300 px-2 text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200" />
+            <button data-action="delete-logic-card" class="h-8 rounded-md border border-red-200 bg-white px-2 text-xs font-medium text-red-600 hover:bg-red-50">删除</button>
+          </div>
+          <textarea data-card-field="content" placeholder="${escapeAttr(meta.placeholder)}" class="min-h-24 w-full rounded-md border border-slate-300 px-3 py-2 text-sm leading-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">${escapeHtml(card.content || '')}</textarea>
+        </div>
       `;
     }
 
@@ -559,13 +640,65 @@
           });
         });
         card.querySelector('[data-action="delete"]').addEventListener('click', () => {
+          const ok = window.confirm(`确认删除标注 ${annotationNumber(ann)}「${ann.label || ann.id}」吗？该操作会立即保存。`);
+          if (!ok) return;
           state.annotations = state.annotations.filter(item => item.id !== ann.id);
           if (selectedId === ann.id) selectedId = null;
           persist('标注已删除。');
           renderAll();
         });
+        const addLogicCardBtn = card.querySelector('[data-action="add-logic-card"]');
+        const logicCardTypeSelect = card.querySelector('[data-action="logic-card-type"]');
+        addLogicCardBtn?.addEventListener('click', () => {
+          const type = logicCardTypeSelect?.value || 'feature';
+          const meta = cardTypeMeta(type);
+          ann.logicCards = Array.isArray(ann.logicCards) ? ann.logicCards : [];
+          ann.logicCards.push({
+            id: uniqueLogicCardId(ann, type),
+            type,
+            title: meta.label,
+            content: ''
+          });
+          persist('功能逻辑卡片已添加。');
+          renderPrdDocument();
+          routeToAnnotation(ann.id);
+        });
+        card.querySelectorAll('[data-logic-card-id]').forEach((logicCardNode) => {
+          const logicCard = ann.logicCards?.find(item => item.id === logicCardNode.dataset.logicCardId);
+          if (!logicCard) return;
+          logicCardNode.querySelectorAll('[data-card-field]').forEach((field) => {
+            const syncCardField = () => {
+              logicCard[field.dataset.cardField] = field.value;
+              if (field.dataset.cardField === 'type') {
+                const meta = cardTypeMeta(field.value);
+                if (!logicCard.title || LOGIC_CARD_TYPES.some(item => item.label === logicCard.title)) {
+                  logicCard.title = meta.label;
+                }
+                renderPrdDocument();
+              }
+              persist('功能逻辑卡片已保存。');
+            };
+            field.addEventListener('input', syncCardField);
+            field.addEventListener('change', syncCardField);
+          });
+          logicCardNode.querySelector('[data-action="delete-logic-card"]')?.addEventListener('click', () => {
+            const ok = window.confirm(`确认删除功能逻辑卡片「${logicCard.title || cardTypeMeta(logicCard.type).label}」吗？该操作会立即保存。`);
+            if (!ok) return;
+            ann.logicCards = (ann.logicCards || []).filter(item => item.id !== logicCard.id);
+            persist('功能逻辑卡片已删除。');
+            renderPrdDocument();
+          });
+        });
         installTextTools(card);
       });
+    }
+
+    function uniqueLogicCardId(ann, type) {
+      const base = `${ann.id || 'ann'}-${type || 'logic'}`;
+      let id = `${base}-${Date.now().toString(36)}`;
+      let i = 1;
+      while ((ann.logicCards || []).some(card => card.id === id)) id = `${base}-${i++}`;
+      return id;
     }
 
     function routeToAnnotation(id) {
@@ -634,10 +767,10 @@
         y: point.y,
         pageId: currentPrototypeContext.pageId,
         pageLabel: currentPrototypeContext.pageLabel,
-        requirement: '说明这个界面的用户动作、业务规则、校验条件和成功/失败状态。',
-        fields: '列出该功能涉及的字段、字段类型、是否必填、枚举值和展示规则。',
-        defaults: '说明默认值、空状态、禁用状态和初始化规则。',
-        api: '说明前端需要调用的接口、入参、出参、错误码和刷新策略。'
+        logicCards: [
+          { type: 'feature', title: '功能说明', content: '说明这个界面的用户动作、业务规则、校验条件和成功/失败状态。' },
+          { type: 'fields', title: '字段说明', content: '用中文描述该功能涉及的页面字段、字段含义、是否必填、枚举选项和展示规则。' }
+        ]
       }, number);
       state.annotations.push(ann);
       persist('新标注点已添加。');
@@ -695,10 +828,10 @@
         h,
         pageId: currentPrototypeContext.pageId,
         pageLabel: currentPrototypeContext.pageLabel,
-        requirement: '说明该区域承载的功能目标、用户动作、校验规则和成功/失败状态。',
-        fields: '列出该区域涉及的字段、字段类型、是否必填、枚举值和展示规则。',
-        defaults: '说明该区域的默认值、空状态、禁用状态和初始化规则。',
-        api: '说明该区域涉及的接口、入参、出参、错误码和刷新策略。'
+        logicCards: [
+          { type: 'feature', title: '功能说明', content: '说明该区域承载的功能目标、用户动作、校验规则和成功/失败状态。' },
+          { type: 'fields', title: '字段说明', content: '用中文描述该区域涉及的页面字段、字段含义、是否必填、枚举选项和展示规则。' }
+        ]
       }, number);
       state.annotations.push(ann);
       persist('新区域标注已添加。');
@@ -733,6 +866,7 @@
     }
 
     function syncGlobalFields() {
+      updateDocumentMeta();
       fields.background.value = state.global.background || '';
       fields.goals.value = state.global.goals || '';
       fields.journey.value = state.global.journey || '';
@@ -856,6 +990,7 @@
       const toolbar = document.createElement('div');
       toolbar.className = 'rich-tools';
       toolbar.innerHTML = `
+        <button type="button" data-tool="undo" title="撤回上一步编辑">↶</button>
         <button type="button" data-tool="bold" title="加粗选中文本">B</button>
         <button type="button" data-tool="ul" title="转为无序列表">•</button>
         <button type="button" data-tool="ol" title="转为有序列表">1.</button>
@@ -915,6 +1050,7 @@
       editor.focus();
       restoreRichSelection(editor);
       const command = {
+        undo: 'undo',
         bold: 'bold',
         ul: 'insertUnorderedList',
         ol: 'insertOrderedList'
@@ -927,6 +1063,26 @@
     function syncRichEditor(textarea, editor) {
       textarea.value = sanitizeRichHtml(editor.innerHTML);
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    function cleanDocumentTitle(title) {
+      return String(title || 'Interactive PRD')
+        .replace(/[（(]\s*逻辑卡片版\s*[）)]/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim() || 'Interactive PRD';
+    }
+
+    function formatTimestamp(value) {
+      const date = value instanceof Date ? value : new Date(value || Date.now());
+      if (Number.isNaN(date.getTime())) return '';
+      const pad = (number) => String(number).padStart(2, '0');
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
+
+    function updateDocumentMeta() {
+      state.meta = state.meta || {};
+      $('pmNameInput').value = state.meta.productManager || 'XXX';
+      $('updatedAtText').textContent = state.meta.updatedAt || '';
     }
 
     function richValueToHtml(value) {
@@ -1015,6 +1171,9 @@
       const lines = [
         `# ${DOCUMENT_TITLE}`,
         '',
+        `产品经理：${state.meta?.productManager || 'XXX'}`,
+        `修改时间：${state.meta?.updatedAt || ''}`,
+        '',
         '## 需求背景',
         richToMarkdown(state.global.background),
         '',
@@ -1039,20 +1198,20 @@
           `- ID: ${ann.id}`,
           `- 元素提示: ${ann.selectorHint || ''}`,
           `- 标注位置: x ${ann.x}%, y ${ann.y}%`,
-          '',
-          '#### 需求',
-          richToMarkdown(ann.requirement),
-          '',
-          '#### 字段',
-          richToMarkdown(ann.fields),
-          '',
-          '#### 默认值',
-          richToMarkdown(ann.defaults),
-          '',
-          '#### 接口',
-          richToMarkdown(ann.api),
           ''
         );
+        const cards = Array.isArray(ann.logicCards) ? ann.logicCards : [];
+        if (!cards.length) {
+          lines.push('_暂无功能逻辑卡片。_', '');
+          return;
+        }
+        cards.forEach((card) => {
+          lines.push(
+            `#### ${card.title || cardTypeMeta(card.type).label}`,
+            richToMarkdown(card.content || ''),
+            ''
+          );
+        });
       });
       copyOrDownload(lines.join('\n'), 'Markdown 已复制到剪贴板。', `${DOCUMENT_TITLE}.md`);
     }
@@ -1105,6 +1264,12 @@
         if (key === 'mermaid') renderMermaid();
       });
     }
+
+    $('pmNameInput').addEventListener('input', () => {
+      state.meta = state.meta || {};
+      state.meta.productManager = $('pmNameInput').value.trim() || 'XXX';
+      persist('产品经理信息已保存。');
+    });
 
     $('prototypeFrame').srcdoc = prototypeSrcdoc();
     $('prototypeFrame').addEventListener('load', () => {
