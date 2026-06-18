@@ -4,11 +4,11 @@
 
 ## Tutorial Video
 
-> 如果 GitHub 页面没有直接渲染播放器，可以点击下面的视频文件打开或下载观看。
+> GitHub README 不稳定支持仓库内 MP4 的内嵌播放器，因此这里使用可直接渲染的 GIF 预览。点击预览图可打开完整 MP4 教程。
 
-<video src="./media/aipm-skill-interactive-prd-tutorial.mp4" controls width="100%"></video>
+[![AIPMSKILL 可交互原型教程预览](./media/aipm-skill-interactive-prd-preview.gif)](./media/aipm-skill-interactive-prd-tutorial.mp4)
 
-[观看教程视频：AIPMSKILL 可交互原型教程](./media/aipm-skill-interactive-prd-tutorial.mp4)
+[打开完整教程视频：AIPMSKILL 可交互原型教程 MP4](./media/aipm-skill-interactive-prd-tutorial.mp4)
 
 ## Text Walkthrough
 
@@ -55,3 +55,4 @@ rsync -av --delete skills/visual-pm-workflow/ ~/.codex/skills/visual-pm-workflow
 - `scripts/build_interactive_prd.py`: 将 prototype HTML 和 spec JSON 合成为最终 PRD HTML。
 - `agents/openai.yaml`: agent 配置参考。
 - `media/aipm-skill-interactive-prd-tutorial.mp4`: Skill 使用教程视频。
+- `media/aipm-skill-interactive-prd-preview.gif`: README 中可直接渲染的教程预览动图。
