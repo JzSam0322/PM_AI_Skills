@@ -1,4 +1,4 @@
 interface:
   display_name: "Visual PM Workflow"
-  short_description: "视觉先行原型与逻辑卡片 PRD 工作流"
-  default_prompt: "Use $visual-pm-workflow to turn a product idea or Markdown PRD into an interactive HTML prototype with editable PRD annotations and function-logic cards."
+  short_description: "Interactive prototypes with editable PRD notes"
+  default_prompt: "Use $visual-pm-workflow to turn a product idea, screenshot, or Markdown PRD into an interactive prototype with editable PRD annotations."

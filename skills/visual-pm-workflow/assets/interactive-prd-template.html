@@ -10,7 +10,7 @@
     html, body { height: 100%; }
     body { margin: 0; }
     textarea { resize: none; overflow: hidden; }
-    .rich-source { display: none; }
+    .rich-source { display: none !important; }
     .rich-editor {
       min-height: 72px;
       width: 100%;
@@ -32,6 +32,10 @@
     .rich-editor ul { list-style: disc; }
     .rich-editor ol { list-style: decimal; }
     .rich-editor strong, .rich-editor b { font-weight: 700; }
+    .rich-readonly ul, .rich-readonly ol { margin: 4px 0 4px 20px; padding-left: 16px; }
+    .rich-readonly ul { list-style: disc; }
+    .rich-readonly ol { list-style: decimal; }
+    .rich-readonly strong, .rich-readonly b { font-weight: 700; }
     .rich-tools {
       display: flex;
       gap: 4px;
@@ -83,10 +87,12 @@
     <main class="flex min-w-0 flex-col bg-slate-200">
       <header class="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
         <div class="min-w-0">
-          <h1 id="docTitle" class="truncate text-sm font-semibold">Interactive PRD</h1>
+          <button id="docTitle" type="button" class="block max-w-xl truncate rounded px-1 text-left text-sm font-semibold hover:bg-slate-100 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-200" title="点击编辑标题">Interactive PRD</button>
+          <input id="docTitleInput" class="hidden h-7 max-w-xl rounded border border-blue-300 bg-white px-2 text-sm font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-blue-200" value="Interactive PRD" aria-label="文档标题" />
           <p class="flex flex-wrap items-center gap-1 text-xs text-slate-500">
             <span>产品经理：</span>
-            <input id="pmNameInput" class="h-5 w-24 rounded border border-transparent bg-transparent px-1 text-xs text-slate-700 outline-none hover:border-slate-300 focus:border-blue-400 focus:bg-white" value="XXX" aria-label="产品经理名称" />
+            <button id="pmNameDisplay" type="button" class="rounded px-1 text-xs text-slate-700 hover:bg-slate-100 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-200" title="点击编辑产品经理">XXX</button>
+            <input id="pmNameInput" class="hidden h-5 w-24 rounded border border-blue-300 bg-white px-1 text-xs text-slate-700 outline-none focus:ring-2 focus:ring-blue-200" value="XXX" aria-label="产品经理名称" />
             <span>，修改时间：</span>
             <span id="updatedAtText">--</span>
           </p>
@@ -142,13 +148,30 @@
       </div>
 
       <footer class="shrink-0 space-y-3 border-t border-slate-200 p-5">
-        <div class="grid grid-cols-2 gap-2">
-          <button id="exportMdBtn" class="rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800">导出 Markdown</button>
-          <button id="exportJsonBtn" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50">导出 JSON</button>
-        </div>
+        <button id="exportReadonlyHtmlBtn" class="w-full rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100">导出只读 HTML</button>
         <p id="status" class="min-h-5 text-xs text-slate-500">自动保存已开启。</p>
       </footer>
     </aside>
+  </div>
+
+  <div id="exportLogModal" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-950/45 p-4">
+    <section class="w-full max-w-2xl rounded-xl bg-white shadow-2xl">
+      <header class="border-b border-slate-200 px-5 py-4">
+        <h2 class="text-base font-semibold text-slate-900">导出只读 HTML</h2>
+        <p class="mt-1 text-sm text-slate-500">确认本次版本更新日志。系统已根据本次编辑动作自动整理，可继续补充或改写。</p>
+      </header>
+      <div class="space-y-3 px-5 py-4">
+        <label class="block">
+          <span class="text-sm font-semibold text-slate-700">本次更新日志</span>
+          <textarea id="exportLogDraft" class="mt-2 min-h-44 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm leading-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200"></textarea>
+        </label>
+        <p class="text-xs text-slate-500">提交后会追加为一个版本记录，并下载只读 HTML。</p>
+      </div>
+      <footer class="flex justify-end gap-2 border-t border-slate-200 px-5 py-4">
+        <button id="cancelReadonlyExportBtn" class="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50">取消</button>
+        <button id="confirmReadonlyExportBtn" class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">提交并导出</button>
+      </footer>
+    </section>
   </div>
 
   <script>
@@ -167,8 +190,9 @@
     let frameReady = false;
     let draftRegion = null;
     let annotationsVisible = true;
-    let currentPrototypeContext = { pageId: '', pageLabel: '' };
+    let currentPrototypeContext = { scopeType: 'page', pageId: '', pageLabel: '' };
     let prototypeContextSignature = '';
+    let prototypeContextUserChanged = false;
     const richSelections = new WeakMap();
     const LOGIC_CARD_TYPES = [
       { key: 'feature', label: '功能说明', placeholder: '说明这个功能要解决什么问题、谁来操作、成功后产生什么业务结果。' },
@@ -181,12 +205,14 @@
 
     document.title = DOCUMENT_TITLE;
     $('docTitle').textContent = DOCUMENT_TITLE;
+    $('docTitleInput').value = DOCUMENT_TITLE;
 
     const fields = {
       background: $('globalBackground'),
       goals: $('globalGoals'),
       journey: $('globalJourney'),
       mermaid: $('globalMermaid'),
+      exportLogDraft: $('exportLogDraft'),
     };
 
     function loadState() {
@@ -212,23 +238,61 @@
       spec.global.goals = spec.global.goals || '';
       spec.global.journey = spec.global.journey || '';
       spec.global.mermaid = spec.global.mermaid || '';
+      spec.versionLogs = Array.isArray(spec.versionLogs) ? spec.versionLogs : [];
+      spec.changeEvents = Array.isArray(spec.changeEvents) ? spec.changeEvents : [];
+      spec.meta.exportLogDraft = spec.meta.exportLogDraft || spec.meta.versionLogDraft || spec.versionLogDraft || '';
       spec.annotations = Array.isArray(spec.annotations) ? spec.annotations : [];
       spec.annotations.forEach((ann, index) => normalizeAnnotation(ann, index + 1));
       return spec;
     }
 
+    function defaultAnnotationPoint(number) {
+      const index = Math.max(0, number - 1);
+      const column = index % 4;
+      const row = Math.floor(index / 4);
+      return {
+        x: 14 + column * 22,
+        y: Math.min(88, 16 + row * 14)
+      };
+    }
+
+    function normalizePercent(value, fallback, min = 0, max = 100) {
+      let raw = value;
+      if (typeof raw === 'string') raw = raw.trim().replace(/%$/, '');
+      let number = Number(raw);
+      if (!Number.isFinite(number)) number = fallback;
+      if (Math.abs(number) > 0 && Math.abs(number) <= 1) number *= 100;
+      number = Math.max(min, Math.min(max, number));
+      return Math.round(number * 100) / 100;
+    }
+
     function normalizeAnnotation(ann, number) {
       ann.id = ann.id || `annotation-${number}`;
       ann.label = ann.label || `标注 ${number}`;
-      ann.type = ann.type || 'point';
-      ann.x = Number.isFinite(Number(ann.x)) ? Number(ann.x) : 50;
-      ann.y = Number.isFinite(Number(ann.y)) ? Number(ann.y) : 50;
+      ann.type = ['point', 'region'].includes(String(ann.type || '').toLowerCase()) ? String(ann.type).toLowerCase() : (ann.w || ann.h || ann.width || ann.height ? 'region' : 'point');
+      const fallback = defaultAnnotationPoint(number);
+      ann.x = normalizePercent(ann.x ?? ann.left, fallback.x, 1, 99);
+      ann.y = normalizePercent(ann.y ?? ann.top, fallback.y, 1, 99);
       if (ann.type === 'region') {
-        ann.w = Number.isFinite(Number(ann.w)) ? Number(ann.w) : 12;
-        ann.h = Number.isFinite(Number(ann.h)) ? Number(ann.h) : 8;
+        ann.w = normalizePercent(ann.w ?? ann.width, 12, 1, 99);
+        ann.h = normalizePercent(ann.h ?? ann.height, 8, 1, 99);
+        if (ann.x + ann.w > 99) ann.w = Math.max(1, Math.round((99 - ann.x) * 100) / 100);
+        if (ann.y + ann.h > 99) ann.h = Math.max(1, Math.round((99 - ann.y) * 100) / 100);
       }
       ann.pageId = ann.pageId || ann.view || ann.page || '';
       ann.pageLabel = ann.pageLabel || ann.viewLabel || ann.pageTitle || '';
+      ann.modalId = ann.modalId || ann.dialogId || ann.drawerId || ann.overlayId || '';
+      ann.modalLabel = ann.modalLabel || ann.dialogLabel || ann.drawerLabel || ann.overlayLabel || ann.modalTitle || ann.dialogTitle || ann.drawerTitle || '';
+      const explicitScope = String(ann.scopeType || ann.scope || '').toLowerCase();
+      ann.scopeType = ['modal', 'dialog', 'drawer', 'overlay'].includes(explicitScope) || ann.modalId || ann.modalLabel ? 'modal' : 'page';
+      if (ann.scopeType === 'modal') {
+        ann.pageId = ann.pageId || ann.modalId;
+        ann.pageLabel = ann.pageLabel || ann.modalLabel;
+      }
+      if (ann.scopeType !== 'modal' && (ann.pageId || ann.pageLabel) && INITIAL_SPEC?._vpm?.prototypeHasPageSignal === false) {
+        ann.allPages = true;
+        ann._originalPageScope = ann._originalPageScope || { pageId: ann.pageId, pageLabel: ann.pageLabel };
+      }
       ann.selectorHint = ann.selectorHint || '';
       const sections = ann.sections || {};
       ann.requirement = ann.requirement || sections.requirement || ann.prd || '';
@@ -293,6 +357,19 @@
           ann.pageLabel = initial.pageLabel || initial.viewLabel || initial.pageTitle || '';
           changed = true;
         }
+        if (!ann.modalId && (initial.modalId || initial.dialogId || initial.drawerId || initial.overlayId)) {
+          ann.modalId = initial.modalId || initial.dialogId || initial.drawerId || initial.overlayId || '';
+          changed = true;
+        }
+        if (!ann.modalLabel && (initial.modalLabel || initial.dialogLabel || initial.drawerLabel || initial.overlayLabel || initial.modalTitle || initial.dialogTitle || initial.drawerTitle)) {
+          ann.modalLabel = initial.modalLabel || initial.dialogLabel || initial.drawerLabel || initial.overlayLabel || initial.modalTitle || initial.dialogTitle || initial.drawerTitle || '';
+          changed = true;
+        }
+        const initialScope = String(initial.scopeType || initial.scope || '').toLowerCase();
+        if (!ann.scopeType && (['modal', 'dialog', 'drawer', 'overlay'].includes(initialScope) || ann.modalId || ann.modalLabel)) {
+          ann.scopeType = 'modal';
+          changed = true;
+        }
         if (!ann.allPages && initial.allPages) {
           ann.allPages = true;
           changed = true;
@@ -355,10 +432,110 @@
       return normalizePageText(value).replace(/^[^a-zA-Z0-9\u4e00-\u9fa5]+/, '').trim();
     }
 
+    function isVisibleElement(node) {
+      if (!node || node.nodeType !== 1) return false;
+      if (node.hidden || node.getAttribute('aria-hidden') === 'true') return false;
+      const win = node.ownerDocument?.defaultView;
+      if (!win) return false;
+      const style = win.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+      const rect = node.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    }
+
+    function firstVisible(doc, selectors) {
+      for (const selector of selectors) {
+        const nodes = Array.from(doc.querySelectorAll(selector));
+        const visible = nodes.find(isVisibleElement);
+        if (visible) return visible;
+      }
+      return null;
+    }
+
+    function textFromIdRef(doc, idRef) {
+      const id = String(idRef || '').split(/\s+/).find(Boolean);
+      if (!id) return '';
+      return normalizePageText(doc.getElementById(id)?.textContent || '');
+    }
+
+    function contextIdFromNode(node, kind = 'page') {
+      if (!node) return '';
+      const dataset = node.dataset || {};
+      const scopedId = kind === 'modal'
+        ? dataset.modal || dataset.dialog || dataset.drawer || dataset.overlay
+        : '';
+      return normalizePageText(
+        dataset.prdPage ||
+        dataset.view ||
+        dataset.page ||
+        scopedId ||
+        node.getAttribute('data-state-id') ||
+        node.getAttribute('data-key') ||
+        node.id ||
+        ''
+      );
+    }
+
+    function contextLabelFromNode(node, kind = 'page') {
+      if (!node) return '';
+      const doc = node.ownerDocument;
+      const dataset = node.dataset || {};
+      const labelledBy = textFromIdRef(doc, node.getAttribute('aria-labelledby'));
+      const directLabel = dataset.title || dataset.label || node.getAttribute('aria-label') || labelledBy;
+      if (directLabel) return normalizePageText(directLabel);
+      if (kind === 'modal') {
+        const titleNode = node.querySelector('[data-modal-title], [data-dialog-title], [data-drawer-title], .modal-title, .dialog-title, .drawer-title, h1, h2, h3');
+        if (titleNode) return normalizePageText(titleNode.textContent);
+        const shortText = normalizePageText(node.textContent || '');
+        return shortText.length <= 80 ? shortText : '';
+      }
+      return normalizePageText(node.textContent || '');
+    }
+
+    function detectOpenOverlay(doc) {
+      const overlayNode = firstVisible(doc, [
+        'dialog[open]',
+        '[role="dialog"][aria-modal="true"]',
+        '[aria-modal="true"]',
+        '[data-modal].active',
+        '[data-dialog].active',
+        '[data-drawer].active',
+        '[data-overlay].active',
+        '[data-state="open"][role="dialog"]',
+        '[data-state="open"][data-modal]',
+        '[data-state="open"][data-dialog]',
+        '[data-state="open"][data-drawer]',
+        '.modal.show',
+        '.modal.open',
+        '.modal.active',
+        '.dialog.open',
+        '.dialog.active',
+        '.drawer.open',
+        '.drawer.active',
+        '.sheet.open',
+        '.sheet.active',
+        '.ant-modal',
+        '.el-dialog',
+        '.van-popup--show'
+      ]);
+      if (!overlayNode) return null;
+      const pageId = contextIdFromNode(overlayNode, 'modal');
+      const pageLabel = contextLabelFromNode(overlayNode, 'modal');
+      return {
+        scopeType: 'modal',
+        pageId,
+        pageLabel,
+        modalId: pageId,
+        modalLabel: pageLabel
+      };
+    }
+
     function detectPrototypeContext() {
       const doc = frameDoc();
-      if (!doc) return { pageId: '', pageLabel: '' };
+      if (!doc) return { scopeType: 'page', pageId: '', pageLabel: '' };
       const win = doc.defaultView;
+      const overlayContext = detectOpenOverlay(doc);
+      if (overlayContext) return overlayContext;
       let pageId = '';
       try {
         pageId = new URL(win.location.href).searchParams.get('view') || '';
@@ -376,16 +553,16 @@
         '[data-page].active',
         '[aria-current="page"]'
       ];
-      const pageNode = selectors.map((selector) => doc.querySelector(selector)).find(Boolean);
+      const pageNode = firstVisible(doc, selectors);
       if (pageNode) {
-        pageId = pageId || pageNode.dataset.prdPage || pageNode.dataset.view || pageNode.dataset.page || '';
+        pageId = pageId || contextIdFromNode(pageNode, 'page');
       }
-      const pageLabel = pageNode ? normalizePageText(pageNode.textContent) : '';
-      return { pageId: normalizePageText(pageId), pageLabel };
+      const pageLabel = pageNode ? contextLabelFromNode(pageNode, 'page') : '';
+      return { scopeType: 'page', pageId: normalizePageText(pageId), pageLabel };
     }
 
     function contextSignature(context) {
-      return `${context.pageId || ''}::${context.pageLabel || ''}`;
+      return `${context.scopeType || 'page'}::${context.pageId || ''}::${context.pageLabel || ''}`;
     }
 
     function refreshPrototypeContext(force = false) {
@@ -397,24 +574,101 @@
       renderMarkers();
     }
 
-    function annotationMatchesCurrentPage(ann) {
-      if (ann.allPages || ann.global) return true;
-      const hasPageRule = Boolean(ann.pageId || ann.pageLabel);
-      if (!hasPageRule) return true;
-      const annPageId = normalizePageText(ann.pageId);
-      const annPageLabel = normalizePageText(ann.pageLabel);
-      const currentPageId = normalizePageText(currentPrototypeContext.pageId);
-      const currentPageLabel = normalizePageText(currentPrototypeContext.pageLabel);
-      const idMatches = annPageId && currentPageId && annPageId === currentPageId;
-      const labelMatches = annPageLabel && currentPageLabel && (
-        annPageLabel === currentPageLabel ||
-        loosePageText(annPageLabel) === loosePageText(currentPageLabel)
+    function annotationScopeType(ann) {
+      if (ann.allPages || ann.global) return 'global';
+      const explicit = String(ann.scopeType || ann.scope || '').toLowerCase();
+      if (['modal', 'dialog', 'drawer', 'overlay'].includes(explicit) || ann.modalId || ann.modalLabel) return 'modal';
+      return ann.pageId || ann.pageLabel ? 'page' : 'global';
+    }
+
+    function matchesContextText(annId, annLabel, currentId, currentLabel) {
+      const idMatches = annId && currentId && annId === currentId;
+      const labelMatches = annLabel && currentLabel && (
+        annLabel === currentLabel ||
+        loosePageText(annLabel) === loosePageText(currentLabel) ||
+        loosePageText(currentLabel).includes(loosePageText(annLabel)) ||
+        loosePageText(annLabel).includes(loosePageText(currentLabel))
       );
       return Boolean(idMatches || labelMatches);
     }
 
+    function hasCurrentPrototypeContext() {
+      return Boolean(
+        currentPrototypeContext.scopeType === 'modal' ||
+        currentPrototypeContext.pageId ||
+        currentPrototypeContext.pageLabel ||
+        currentPrototypeContext.modalId ||
+        currentPrototypeContext.modalLabel
+      );
+    }
+
+    function annotationMatchesCurrentPage(ann) {
+      if (ann.allPages || ann.global) return true;
+      const scopeType = annotationScopeType(ann);
+      if (scopeType === 'global') return true;
+      const currentScope = currentPrototypeContext.scopeType || 'page';
+      const currentPageId = normalizePageText(currentPrototypeContext.pageId);
+      const currentPageLabel = normalizePageText(currentPrototypeContext.pageLabel);
+      if (!hasCurrentPrototypeContext()) return true;
+      if (currentScope === 'modal') {
+        if (scopeType !== 'modal') return false;
+        const annModalId = normalizePageText(ann.modalId || ann.pageId);
+        const annModalLabel = normalizePageText(ann.modalLabel || ann.pageLabel);
+        const currentModalId = normalizePageText(currentPrototypeContext.modalId || currentPageId);
+        const currentModalLabel = normalizePageText(currentPrototypeContext.modalLabel || currentPageLabel);
+        return matchesContextText(annModalId, annModalLabel, currentModalId, currentModalLabel);
+      }
+      if (scopeType === 'modal') return false;
+      const annPageId = normalizePageText(ann.pageId);
+      const annPageLabel = normalizePageText(ann.pageLabel);
+      return matchesContextText(annPageId, annPageLabel, currentPageId, currentPageLabel);
+    }
+
+    function scopedAnnotations() {
+      return state.annotations.filter(ann => annotationScopeType(ann) !== 'global');
+    }
+
+    function hasVisibleScopedAnnotation(visible) {
+      return visible.some(ann => annotationScopeType(ann) !== 'global');
+    }
+
+    function shouldFailOpenPageFilter(visible) {
+      const scoped = scopedAnnotations();
+      const currentScope = currentPrototypeContext.scopeType || 'page';
+      if (!state.annotations.length || !scoped.length || currentScope === 'modal') return false;
+      if (INITIAL_SPEC?._vpm?.prototypeHasPageSignal === false || !hasCurrentPrototypeContext()) return true;
+
+      // Initial page detection can be imperfect across generated prototypes:
+      // a default active tab may not match the annotation spec labels yet.
+      // Fail open only before the reviewer actively changes prototype context;
+      // after a user tab/page change, strict filtering preserves page isolation.
+      return !hasVisibleScopedAnnotation(visible) && !prototypeContextUserChanged;
+    }
+
     function visibleAnnotations() {
-      return state.annotations.filter(annotationMatchesCurrentPage);
+      const visible = state.annotations.filter(annotationMatchesCurrentPage);
+      if (visible.length || !state.annotations.length) return visible;
+      const scoped = scopedAnnotations();
+      if (!scoped.length) return visible;
+      if (hasCurrentPrototypeContext()) return visible;
+
+      // Fail open: generated specs sometimes include pageLabel/pageId even when
+      // the embedded prototype exposes no stable active-page signal. Showing all
+      // annotations is safer than silently hiding every marker while the PRD
+      // text remains visible in the right panel.
+      return state.annotations;
+    }
+
+    function isAnnotationFilterFallbackActive(visible) {
+      if (!visible.length || visible.length !== state.annotations.length) return false;
+      const scoped = scopedAnnotations();
+      if (!scoped.length) return false;
+      if (shouldFailOpenPageFilter(visible)) return true;
+      if (!hasCurrentPrototypeContext()) return true;
+      return !state.annotations.some((ann) => {
+        if (annotationScopeType(ann) === 'global') return true;
+        return annotationMatchesCurrentPage(ann);
+      });
     }
 
     function persist(message = '已保存。') {
@@ -437,14 +691,15 @@
 
     function frameMetrics() {
       const doc = frameDoc();
-      if (!doc) return { width: 1, height: 1, scrollX: 0, scrollY: 0 };
-      const width = Math.max(doc.documentElement.scrollWidth, doc.body.scrollWidth, doc.documentElement.clientWidth, 1);
-      const height = Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight, doc.documentElement.clientHeight, 1);
+      if (!doc || !doc.documentElement) return { width: 1, height: 1, scrollX: 0, scrollY: 0 };
+      const body = doc.body || doc.documentElement;
+      const width = Math.max(doc.documentElement.scrollWidth, body.scrollWidth, doc.documentElement.clientWidth, 1);
+      const height = Math.max(doc.documentElement.scrollHeight, body.scrollHeight, doc.documentElement.clientHeight, 1);
       return {
         width,
         height,
-        scrollX: doc.defaultView.scrollX || doc.documentElement.scrollLeft || doc.body.scrollLeft || 0,
-        scrollY: doc.defaultView.scrollY || doc.documentElement.scrollTop || doc.body.scrollTop || 0,
+        scrollX: doc.defaultView.scrollX || doc.documentElement.scrollLeft || body.scrollLeft || 0,
+        scrollY: doc.defaultView.scrollY || doc.documentElement.scrollTop || body.scrollTop || 0,
       };
     }
 
@@ -467,12 +722,14 @@
           #vpm-catcher { display: none; background: rgba(37,99,235,.025); cursor: crosshair; pointer-events: auto; }
           #vpm-catcher.is-active { display: block; }
           .vpm-marker { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 999px; border: 2px solid #fff; background: #2563eb; color: #fff; font: 700 12px/24px Arial, sans-serif; text-align: center; box-shadow: 0 10px 26px rgba(15,23,42,.24); cursor: pointer; }
+          .vpm-marker.is-draggable { cursor: grab; }
+          .vpm-marker.is-dragging { cursor: grabbing; }
           .vpm-marker.is-active { box-shadow: 0 0 0 5px rgba(37,99,235,.22), 0 10px 26px rgba(15,23,42,.24); background: #1d4ed8; }
           .vpm-region { position: absolute; display: none; pointer-events: none; background: rgba(37,99,235,.07); outline: 2px dashed rgba(37,99,235,.78); }
           .vpm-region.is-active { display: block; }
           .vpm-draft-region { position: absolute; pointer-events: none; background: rgba(245,158,11,.10); outline: 2px dashed rgb(217,119,6); }
         `;
-        doc.head.appendChild(style);
+        (doc.head || doc.documentElement).appendChild(style);
       }
       let regionLayer = doc.getElementById('vpm-region-layer');
       let markerLayer = doc.getElementById('vpm-marker-layer');
@@ -525,7 +782,11 @@
 
     function renderMarkers() {
       const layers = ensureFrameLayers();
-      if (!layers) return;
+      if (!layers) {
+        window.clearTimeout(renderMarkers._retryTimer);
+        renderMarkers._retryTimer = window.setTimeout(renderMarkers, 120);
+        return;
+      }
       const { regionLayer, markerLayer, metrics } = layers;
       markerLayer.innerHTML = '';
       regionLayer.innerHTML = '';
@@ -535,7 +796,9 @@
         return;
       }
 
-      const visible = visibleAnnotations();
+      const rawVisible = visibleAnnotations();
+      const fallbackActive = shouldFailOpenPageFilter(rawVisible);
+      const visible = fallbackActive ? state.annotations : rawVisible;
       visible.forEach((ann) => {
         if (ann.type === 'region') {
           const outline = layers.doc.createElement('div');
@@ -558,16 +821,68 @@
         marker.style.top = `${(position.y / 100) * metrics.height}px`;
         marker.dataset.annotationId = ann.id;
         marker.textContent = annotationNumber(ann);
-        marker.title = `${ann.label || ann.id}：点击定位到 PRD`;
+        marker.title = ann.userCreated
+          ? `${ann.label || ann.id}：点击定位到 PRD，拖拽可移动标注点`
+          : `${ann.label || ann.id}：点击定位到 PRD`;
+        if (ann.userCreated) {
+          marker.classList.add('is-draggable');
+          marker.addEventListener('pointerdown', (event) => startMarkerDrag(event, ann, marker, layers.metrics));
+        }
         marker.addEventListener('click', (event) => {
           event.stopPropagation();
+          if (marker.dataset.dragged === 'true') {
+            marker.dataset.dragged = 'false';
+            return;
+          }
           routeToAnnotation(ann.id);
         });
         markerLayer.appendChild(marker);
       });
 
       const contextLabel = currentPrototypeContext.pageLabel || currentPrototypeContext.pageId || '当前页面';
-      $('annotationCount').textContent = `${contextLabel}：${visible.length} / ${state.annotations.length} 个标注`;
+      const fallbackNote = fallbackActive || isAnnotationFilterFallbackActive(visible) ? ' · 页面未匹配，已显示全部' : '';
+      $('annotationCount').textContent = `${contextLabel}：${visible.length} / ${state.annotations.length} 个标注${fallbackNote}`;
+    }
+
+    function startMarkerDrag(event, ann, marker, metrics) {
+      if (annotationMode || !ann.userCreated) return;
+      event.preventDefault();
+      event.stopPropagation();
+      marker.setPointerCapture?.(event.pointerId);
+      marker.classList.add('is-dragging');
+      marker.dataset.dragged = 'false';
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const onMove = (moveEvent) => {
+        const distance = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY);
+        if (distance > 3) marker.dataset.dragged = 'true';
+        const point = framePointToPercent(moveEvent.clientX, moveEvent.clientY);
+        if (ann.type === 'region') {
+          ann.x = Math.max(1, Math.min(99 - (ann.w || 12), Math.round((point.x - ((ann.w || 0) / 2)) * 10) / 10));
+          ann.y = Math.max(1, Math.min(99 - (ann.h || 8), Math.round((point.y - ((ann.h || 0) / 2)) * 10) / 10));
+          marker.style.left = `${((ann.x + ((ann.w || 0) / 2)) / 100) * metrics.width}px`;
+          marker.style.top = `${((ann.y + ((ann.h || 0) / 2)) / 100) * metrics.height}px`;
+        } else {
+          ann.x = point.x;
+          ann.y = point.y;
+          marker.style.left = `${(ann.x / 100) * metrics.width}px`;
+          marker.style.top = `${(ann.y / 100) * metrics.height}px`;
+        }
+      };
+      const onUp = () => {
+        marker.classList.remove('is-dragging');
+        marker.removeEventListener('pointermove', onMove);
+        marker.removeEventListener('pointerup', onUp);
+        marker.removeEventListener('pointercancel', onUp);
+        if (marker.dataset.dragged === 'true') {
+          persist('标注点位置已保存。');
+          renderMarkers();
+          renderPrdDocument();
+        }
+      };
+      marker.addEventListener('pointermove', onMove);
+      marker.addEventListener('pointerup', onUp);
+      marker.addEventListener('pointercancel', onUp);
     }
 
     function annotationCard(ann) {
@@ -621,7 +936,7 @@
             <input data-card-field="title" value="${escapeAttr(card.title || meta.label)}" class="h-8 min-w-0 flex-1 rounded-md border border-slate-300 px-2 text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200" />
             <button data-action="delete-logic-card" class="h-8 rounded-md border border-red-200 bg-white px-2 text-xs font-medium text-red-600 hover:bg-red-50">删除</button>
           </div>
-          <textarea data-card-field="content" placeholder="${escapeAttr(meta.placeholder)}" class="min-h-24 w-full rounded-md border border-slate-300 px-3 py-2 text-sm leading-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">${escapeHtml(card.content || '')}</textarea>
+          <textarea data-card-field="content" placeholder="${escapeAttr(meta.placeholder)}" class="rich-source min-h-24 w-full rounded-md border border-slate-300 px-3 py-2 text-sm leading-6 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200">${escapeHtml(card.content || '')}</textarea>
         </div>
       `;
     }
@@ -642,6 +957,7 @@
         card.querySelector('[data-action="delete"]').addEventListener('click', () => {
           const ok = window.confirm(`确认删除标注 ${annotationNumber(ann)}「${ann.label || ann.id}」吗？该操作会立即保存。`);
           if (!ok) return;
+          recordChange('删除标注', ann.label || ann.id);
           state.annotations = state.annotations.filter(item => item.id !== ann.id);
           if (selectedId === ann.id) selectedId = null;
           persist('标注已删除。');
@@ -659,6 +975,7 @@
             title: meta.label,
             content: ''
           });
+          recordChange('新增功能逻辑卡片', `${ann.label || ann.id} / ${meta.label}`);
           persist('功能逻辑卡片已添加。');
           renderPrdDocument();
           routeToAnnotation(ann.id);
@@ -669,6 +986,8 @@
           logicCardNode.querySelectorAll('[data-card-field]').forEach((field) => {
             const syncCardField = () => {
               logicCard[field.dataset.cardField] = field.value;
+              const fieldLabel = { type: '类型', title: '标题', content: '内容' }[field.dataset.cardField] || field.dataset.cardField;
+              recordChangeOnce(`card:${logicCard.id}:field:${field.dataset.cardField}`, '更新功能逻辑卡片', `${ann.label || ann.id} / ${logicCard.title || cardTypeMeta(logicCard.type).label} 的${fieldLabel}`);
               if (field.dataset.cardField === 'type') {
                 const meta = cardTypeMeta(field.value);
                 if (!logicCard.title || LOGIC_CARD_TYPES.some(item => item.label === logicCard.title)) {
@@ -684,6 +1003,7 @@
           logicCardNode.querySelector('[data-action="delete-logic-card"]')?.addEventListener('click', () => {
             const ok = window.confirm(`确认删除功能逻辑卡片「${logicCard.title || cardTypeMeta(logicCard.type).label}」吗？该操作会立即保存。`);
             if (!ok) return;
+            recordChange('删除功能逻辑卡片', `${ann.label || ann.id} / ${logicCard.title || cardTypeMeta(logicCard.type).label}`);
             ann.logicCards = (ann.logicCards || []).filter(item => item.id !== logicCard.id);
             persist('功能逻辑卡片已删除。');
             renderPrdDocument();
@@ -734,6 +1054,7 @@
       }
       const ok = window.confirm(`确认清空全部 ${state.annotations.length} 个标注点和区域标注吗？该操作会立即保存。`);
       if (!ok) return;
+      recordChange('清空标注', `清空 ${state.annotations.length} 个标注点和区域标注`);
       state.annotations = [];
       selectedId = null;
       setAnnotationMode(null);
@@ -765,14 +1086,15 @@
         type: 'point',
         x: point.x,
         y: point.y,
-        pageId: currentPrototypeContext.pageId,
-        pageLabel: currentPrototypeContext.pageLabel,
+        allPages: true,
+        userCreated: true,
         logicCards: [
           { type: 'feature', title: '功能说明', content: '说明这个界面的用户动作、业务规则、校验条件和成功/失败状态。' },
           { type: 'fields', title: '字段说明', content: '用中文描述该功能涉及的页面字段、字段含义、是否必填、枚举选项和展示规则。' }
         ]
       }, number);
       state.annotations.push(ann);
+      recordChange('新增标注点', ann.label || ann.id);
       persist('新标注点已添加。');
       setAnnotationMode(null);
       renderAll();
@@ -826,14 +1148,15 @@
         y,
         w,
         h,
-        pageId: currentPrototypeContext.pageId,
-        pageLabel: currentPrototypeContext.pageLabel,
+        allPages: true,
+        userCreated: true,
         logicCards: [
           { type: 'feature', title: '功能说明', content: '说明该区域承载的功能目标、用户动作、校验规则和成功/失败状态。' },
           { type: 'fields', title: '字段说明', content: '用中文描述该区域涉及的页面字段、字段含义、是否必填、枚举选项和展示规则。' }
         ]
       }, number);
       state.annotations.push(ann);
+      recordChange('新增区域标注', ann.label || ann.id);
       persist('新区域标注已添加。');
       setAnnotationMode(null);
       renderAll();
@@ -844,6 +1167,10 @@
       try {
         const frame = $('prototypeFrame');
         const doc = frame.contentDocument;
+        if (!doc || !doc.body || !doc.documentElement) {
+          window.setTimeout(fitPrototype, 120);
+          return;
+        }
         doc.body.style.zoom = '1';
         doc.documentElement.style.overflowX = 'hidden';
         doc.body.style.overflowX = 'hidden';
@@ -907,11 +1234,16 @@
 
     function installPrototypeChangeTracking(doc) {
       if (!doc || doc._vpmChangeTrackingReady) return;
+      if (!doc.body) {
+        window.setTimeout(() => installPrototypeChangeTracking(doc), 120);
+        return;
+      }
       doc._vpmChangeTrackingReady = true;
       const win = doc.defaultView;
 
       ['click', 'pointerup', 'change', 'input'].forEach((eventName) => {
         doc.addEventListener(eventName, () => {
+          prototypeContextUserChanged = true;
           schedulePrototypeContextRefresh(40);
           window.setTimeout(() => refreshPrototypeContext(), 260);
         }, true);
@@ -953,12 +1285,17 @@
         if (onlyAnnotationLayerChanged) return;
         schedulePrototypeContextRefresh(80);
       });
-      observer.observe(doc.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['class', 'aria-current', 'aria-selected', 'data-view', 'data-page', 'data-prd-page', 'style', 'hidden']
-      });
+      try {
+        observer.observe(doc.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['class', 'aria-current', 'aria-selected', 'aria-hidden', 'aria-modal', 'data-view', 'data-page', 'data-prd-page', 'data-state', 'data-modal', 'data-dialog', 'data-drawer', 'data-overlay', 'open', 'style', 'hidden']
+        });
+      } catch (error) {
+        doc._vpmChangeTrackingReady = false;
+        window.setTimeout(() => installPrototypeChangeTracking(doc), 120);
+      }
     }
 
     function autoResizeTextarea(textarea) {
@@ -968,7 +1305,7 @@
 
     function installTextTools(root) {
       root.querySelectorAll('textarea').forEach((textarea) => {
-        if (textarea.id === 'globalMermaid') {
+        if (textarea.id === 'globalMermaid' || textarea.id === 'exportLogDraft') {
           autoResizeTextarea(textarea);
           if (!textarea.dataset.autogrowReady) {
             textarea.dataset.autogrowReady = 'true';
@@ -1067,7 +1404,7 @@
 
     function cleanDocumentTitle(title) {
       return String(title || 'Interactive PRD')
-        .replace(/[（(]\s*逻辑卡片版\s*[）)]/g, '')
+        .replace(/[（(]\s*(?:logic cards?|function logic cards?|draft|working copy|internal|草稿|内部版)\s*[）)]/gi, '')
         .replace(/\s{2,}/g, ' ')
         .trim() || 'Interactive PRD';
     }
@@ -1081,8 +1418,124 @@
 
     function updateDocumentMeta() {
       state.meta = state.meta || {};
-      $('pmNameInput').value = state.meta.productManager || 'XXX';
+      const title = cleanDocumentTitle(state.title || DOCUMENT_TITLE || 'Interactive PRD');
+      state.title = title;
+      document.title = title;
+      $('docTitle').textContent = title;
+      $('docTitle').title = `点击编辑标题：${title}`;
+      if (document.activeElement !== $('docTitleInput')) $('docTitleInput').value = title;
+      const productManager = state.meta.productManager || 'XXX';
+      $('pmNameDisplay').textContent = productManager;
+      $('pmNameDisplay').title = `点击编辑产品经理：${productManager}`;
+      if (document.activeElement !== $('pmNameInput')) $('pmNameInput').value = productManager;
       $('updatedAtText').textContent = state.meta.updatedAt || '';
+    }
+
+    function currentDocumentTitle() {
+      return cleanDocumentTitle(state.title || DOCUMENT_TITLE || 'Interactive PRD');
+    }
+
+    function showInlineEditor(displayId, inputId) {
+      const display = $(displayId);
+      const input = $(inputId);
+      display.classList.add('hidden');
+      input.classList.remove('hidden');
+      input.focus();
+      input.select();
+    }
+
+    function hideInlineEditor(displayId, inputId) {
+      $(inputId).classList.add('hidden');
+      $(displayId).classList.remove('hidden');
+    }
+
+    function commitDocumentTitle() {
+      const previous = currentDocumentTitle();
+      const next = cleanDocumentTitle($('docTitleInput').value || previous);
+      state.title = next;
+      hideInlineEditor('docTitle', 'docTitleInput');
+      if (next !== previous) {
+        persist('文档标题已保存。');
+      } else {
+        updateDocumentMeta();
+      }
+    }
+
+    function commitProductManager() {
+      state.meta = state.meta || {};
+      const previous = state.meta.productManager || 'XXX';
+      const next = $('pmNameInput').value.trim() || 'XXX';
+      state.meta.productManager = next;
+      hideInlineEditor('pmNameDisplay', 'pmNameInput');
+      if (next !== previous) {
+        persist('产品经理信息已保存。');
+      } else {
+        updateDocumentMeta();
+      }
+    }
+
+    function nextVersionLabel() {
+      return `v${(state.versionLogs || []).length + 1}`;
+    }
+
+    function recordChange(action, detail = '') {
+      state.changeEvents = Array.isArray(state.changeEvents) ? state.changeEvents : [];
+      const text = detail ? `${action}：${detail}` : action;
+      const last = state.changeEvents[state.changeEvents.length - 1];
+      if (last?.text === text) return;
+      state.changeEvents.push({
+        id: `change-${Date.now().toString(36)}-${state.changeEvents.length + 1}`,
+        text,
+        updatedAt: formatTimestamp(new Date())
+      });
+    }
+
+    function recordChangeOnce(key, action, detail = '') {
+      state.meta = state.meta || {};
+      state.meta.changeKeys = state.meta.changeKeys || {};
+      if (state.meta.changeKeys[key]) return;
+      state.meta.changeKeys[key] = true;
+      recordChange(action, detail);
+    }
+
+    function changeEventSummary() {
+      const events = Array.isArray(state.changeEvents) ? state.changeEvents : [];
+      if (!events.length) return '本次导出：确认 PRD 内容并生成只读版本。';
+      return events.map(event => `- ${event.text}`).join('\n');
+    }
+
+    function openExportLogModal() {
+      fields.exportLogDraft.value = state.meta?.exportLogDraft || changeEventSummary();
+      autoResizeTextarea(fields.exportLogDraft);
+      $('exportLogModal').classList.remove('hidden');
+      $('exportLogModal').classList.add('flex');
+      fields.exportLogDraft.focus();
+    }
+
+    function closeExportLogModal() {
+      $('exportLogModal').classList.add('hidden');
+      $('exportLogModal').classList.remove('flex');
+    }
+
+    function appendVersionLog(content) {
+      content = String(content || '').trim();
+      if (!content) return null;
+      state.versionLogs = Array.isArray(state.versionLogs) ? state.versionLogs : [];
+      const log = {
+        id: `version-log-${Date.now().toString(36)}`,
+        version: nextVersionLabel(),
+        content,
+        updatedAt: formatTimestamp(new Date())
+      };
+      const last = state.versionLogs[state.versionLogs.length - 1];
+      if (!last || last.content !== log.content) {
+        state.versionLogs.push(log);
+      }
+      state.changeEvents = [];
+      state.meta.changeKeys = {};
+      state.meta.exportLogDraft = '';
+      fields.exportLogDraft.value = '';
+      return log;
     }
 
     function richValueToHtml(value) {
@@ -1125,27 +1578,6 @@
       return root.innerHTML;
     }
 
-    function richToMarkdown(value) {
-      const text = String(value || '');
-      if (!/<\/?(strong|b|ul|ol|li|p|div|br)\b/i.test(text)) return text;
-      const root = document.createElement('div');
-      root.innerHTML = sanitizeRichHtml(text);
-      const renderChildren = (node) => [...node.childNodes].map(renderNode).join('');
-      const renderNode = (node) => {
-        if (node.nodeType === Node.TEXT_NODE) return node.textContent;
-        if (node.nodeType !== Node.ELEMENT_NODE) return '';
-        const tag = node.tagName;
-        if (tag === 'BR') return '\n';
-        if (tag === 'B' || tag === 'STRONG') return `**${renderChildren(node)}**`;
-        if (tag === 'LI') return renderChildren(node).trim();
-        if (tag === 'UL') return [...node.children].filter(child => child.tagName === 'LI').map(child => `- ${renderChildren(child).trim()}`).join('\n') + '\n';
-        if (tag === 'OL') return [...node.children].filter(child => child.tagName === 'LI').map((child, index) => `${index + 1}. ${renderChildren(child).trim()}`).join('\n') + '\n';
-        if (tag === 'DIV' || tag === 'P') return `${renderChildren(node).trimEnd()}\n`;
-        return renderChildren(node);
-      };
-      return renderChildren(root).replace(/\n{3,}/g, '\n\n').trim();
-    }
-
     function prototypeSrcdoc() {
       const historyShim = `<script>
         (function () {
@@ -1167,61 +1599,327 @@
       return `${historyShim}${PROTOTYPE_HTML}`;
     }
 
-    function exportMarkdown() {
-      const lines = [
-        `# ${DOCUMENT_TITLE}`,
-        '',
-        `产品经理：${state.meta?.productManager || 'XXX'}`,
-        `修改时间：${state.meta?.updatedAt || ''}`,
-        '',
-        '## 需求背景',
-        richToMarkdown(state.global.background),
-        '',
-        '## 业务目标',
-        richToMarkdown(state.global.goals),
-        '',
-        '## 核心用户旅程',
-        richToMarkdown(state.global.journey),
-        '',
-        '## 业务流程图',
-        '```mermaid',
-        state.global.mermaid || '',
-        '```',
-        '',
-        '## 标注点 PRD',
-        '',
-      ];
-      state.annotations.forEach((ann) => {
-        lines.push(
-          `### ${annotationNumber(ann)}. ${ann.label || ann.id}`,
-          '',
-          `- ID: ${ann.id}`,
-          `- 元素提示: ${ann.selectorHint || ''}`,
-          `- 标注位置: x ${ann.x}%, y ${ann.y}%`,
-          ''
-        );
-        const cards = Array.isArray(ann.logicCards) ? ann.logicCards : [];
-        if (!cards.length) {
-          lines.push('_暂无功能逻辑卡片。_', '');
+    function scriptJson(value) {
+      return JSON.stringify(value)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/&/g, '\\u0026')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+    }
+
+    function readonlyExportState() {
+      const snapshot = normalizeSpec(JSON.parse(JSON.stringify(state)));
+      snapshot.title = currentDocumentTitle();
+      snapshot.versionLogs = Array.isArray(state.versionLogs) ? JSON.parse(JSON.stringify(state.versionLogs)) : [];
+      snapshot.meta = {
+        ...(snapshot.meta || {}),
+        productManager: state.meta?.productManager || 'XXX',
+        updatedAt: state.meta?.updatedAt || '',
+        exportedAt: formatTimestamp(new Date())
+      };
+      return snapshot;
+    }
+
+    function exportReadonlyHtml() {
+      const appended = appendVersionLog(fields.exportLogDraft.value);
+      if (!appended) {
+        fields.exportLogDraft.focus();
+        $('status').textContent = '请先填写本次更新日志。';
+        return;
+      }
+      persist('本次更新日志已追加。');
+      closeExportLogModal();
+      const snapshot = readonlyExportState();
+      const html = buildReadonlyHtml(snapshot, PROTOTYPE_HTML);
+      downloadText(html, `${currentDocumentTitle()}-readonly.html`, 'text/html;charset=utf-8');
+      $('status').textContent = '只读 HTML 已生成并开始下载。';
+    }
+
+    function buildReadonlyHtml(snapshot, prototypeHtml) {
+      return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(snapshot.title || DOCUMENT_TITLE)} · Readonly PRD</title>
+  <script src="https://cdn.tailwindcss.com"><\/script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"><\/script>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body { background: #f1f5f9; color: #0f172a; }
+    .readonly-grid { display: grid; grid-template-columns: minmax(0, 1fr) 460px; height: 100%; }
+    .prototype-frame { width: 100%; height: 100%; border: 0; background: #fff; }
+    .readonly-section { scroll-margin-top: 18px; }
+    .readonly-section.is-active { border-color: #2563eb; box-shadow: 0 0 0 4px rgba(37, 99, 235, .12); }
+    .rich-readonly ul, .rich-readonly ol { margin: 4px 0 4px 20px; padding-left: 16px; }
+    .rich-readonly ul { list-style: disc; }
+    .rich-readonly ol { list-style: decimal; }
+    .rich-readonly strong, .rich-readonly b { font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="readonly-grid">
+    <main class="flex min-w-0 flex-col bg-slate-200">
+      <header class="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
+        <div class="min-w-0">
+          <h1 id="docTitle" class="truncate text-sm font-semibold"></h1>
+          <p id="docMeta" class="text-xs text-slate-500"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="readonlyChangeLogBtn" class="rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100">变更记录</button>
+          <span class="rounded-full bg-slate-900 px-3 py-1 text-xs font-semibold text-white">只读版</span>
+        </div>
+      </header>
+      <section class="relative min-h-0 flex-1 overflow-hidden bg-slate-200">
+        <iframe id="prototypeFrame" title="Prototype" class="prototype-frame"></iframe>
+      </section>
+    </main>
+    <aside class="flex min-h-0 flex-col border-l border-slate-200 bg-white">
+      <header class="shrink-0 border-b border-slate-200 px-5 py-4">
+        <p class="text-xs font-semibold uppercase tracking-wide text-blue-600">Readonly PRD</p>
+        <h2 class="mt-1 text-lg font-semibold">全局 PRD 文档</h2>
+      </header>
+      <div id="prdDoc" class="min-h-0 flex-1 overflow-auto px-5 py-4"></div>
+    </aside>
+  </div>
+  <div id="readonlyChangeLogModal" class="fixed inset-0 z-[60] hidden items-center justify-center bg-slate-950/45 p-4">
+    <section class="max-h-[80vh] w-full max-w-2xl overflow-hidden rounded-xl bg-white shadow-2xl">
+      <header class="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900">变更记录</h2>
+          <p id="readonlyChangeLogCount" class="mt-1 text-xs text-slate-500"></p>
+        </div>
+        <button id="closeReadonlyChangeLogBtn" class="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium hover:bg-slate-50">关闭</button>
+      </header>
+      <div id="readonlyChangeLogBody" class="max-h-[62vh] overflow-auto px-5 py-4"></div>
+    </section>
+  </div>
+  <script>
+    const READONLY_STATE = ${scriptJson(snapshot)};
+    const PROTOTYPE_HTML = ${scriptJson(prototypeHtml)};
+    let selectedId = null;
+
+    const $ = (id) => document.getElementById(id);
+    const escapeHtml = (value) => String(value || '').replace(/[&<>"']/g, (char) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[char]));
+    const sanitizeHtml = (html) => {
+      const root = document.createElement('div');
+      root.innerHTML = String(html || '');
+      const allowed = new Set(['B', 'STRONG', 'UL', 'OL', 'LI', 'DIV', 'P', 'BR']);
+      const clean = (node) => {
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        [...node.children].forEach(clean);
+        if (!allowed.has(node.tagName)) {
+          const fragment = document.createDocumentFragment();
+          while (node.firstChild) fragment.appendChild(node.firstChild);
+          node.replaceWith(fragment);
           return;
         }
-        cards.forEach((card) => {
-          lines.push(
-            `#### ${card.title || cardTypeMeta(card.type).label}`,
-            richToMarkdown(card.content || ''),
-            ''
-          );
-        });
+        [...node.attributes].forEach((attr) => node.removeAttribute(attr.name));
+      };
+      [...root.children].forEach(clean);
+      return root.innerHTML;
+    };
+    const richValueToHtml = (value) => {
+      const text = String(value || '');
+      if (!text) return '<span class="text-slate-400">暂无内容</span>';
+      if (/<\\/?(strong|b|ul|ol|li|p|div|br)\\b/i.test(text)) return sanitizeHtml(text);
+      return text.split('\\n').map(line => '<div>' + escapeHtml(line) + '</div>').join('');
+    };
+    const annotationNumber = (ann) => READONLY_STATE.annotations.findIndex(item => item.id === ann.id) + 1;
+
+    function renderPrd() {
+      document.title = (READONLY_STATE.title || 'Interactive PRD') + ' · Readonly PRD';
+      $('docTitle').textContent = READONLY_STATE.title || 'Interactive PRD';
+      $('docMeta').textContent = '产品经理：' + (READONLY_STATE.meta?.productManager || 'XXX') +
+        '，修改时间：' + (READONLY_STATE.meta?.updatedAt || '--') +
+        '，导出时间：' + (READONLY_STATE.meta?.exportedAt || '--');
+
+      const global = READONLY_STATE.global || {};
+      const annotations = Array.isArray(READONLY_STATE.annotations) ? READONLY_STATE.annotations : [];
+      $('prdDoc').innerHTML = [
+        '<section class="space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4">',
+        readonlyBlock('需求背景', global.background),
+        readonlyBlock('业务目标', global.goals),
+        readonlyBlock('核心用户旅程', global.journey),
+        '<div><h3 class="mb-2 text-sm font-semibold text-slate-700">Mermaid 流程图</h3><pre id="mermaidSource" class="hidden">' + escapeHtml(global.mermaid || '') + '</pre><div id="mermaidPreview" class="rounded-lg border border-slate-200 bg-white p-3 text-center text-xs"></div></div>',
+        '</section>',
+        '<div class="my-5 flex items-center justify-between"><h3 class="text-base font-semibold">标注点 PRD</h3><span class="text-xs text-slate-500">共 ' + annotations.length + ' 个标注</span></div>',
+        '<div class="space-y-4">',
+        annotations.map(annotationHtml).join(''),
+        '</div>'
+      ].join('');
+      renderMermaid();
+    }
+
+    function readonlyBlock(title, content) {
+      return '<section><h3 class="mb-2 text-sm font-semibold text-slate-700">' + escapeHtml(title) + '</h3><div class="rich-readonly rounded-md border border-slate-200 bg-white px-3 py-2 text-sm leading-6">' + richValueToHtml(content) + '</div></section>';
+    }
+
+    function versionLogHtml(log) {
+      return '<article class="mb-2 rounded-md border border-blue-100 bg-white px-3 py-2">' +
+        '<div class="flex items-center justify-between gap-2 text-xs text-blue-700"><strong>' + escapeHtml(log.version || 'Version') + '</strong><span>' + escapeHtml(log.updatedAt || '') + '</span></div>' +
+        '<div class="rich-readonly mt-1 text-sm leading-6 text-slate-700">' + richValueToHtml(log.content || '') + '</div>' +
+      '</article>';
+    }
+
+    function renderReadonlyChangeLog() {
+      const versionLogs = Array.isArray(READONLY_STATE.versionLogs) ? READONLY_STATE.versionLogs : [];
+      $('readonlyChangeLogCount').textContent = versionLogs.length ? '共 ' + versionLogs.length + ' 个版本记录' : '暂无版本记录';
+      $('readonlyChangeLogBody').innerHTML = versionLogs.length
+        ? versionLogs.slice().reverse().map(versionLogHtml).join('')
+        : '<div class="rounded-md border border-dashed border-blue-200 bg-white px-3 py-6 text-center text-sm text-blue-600">暂无变更记录。</div>';
+    }
+
+    function openReadonlyChangeLog() {
+      renderReadonlyChangeLog();
+      $('readonlyChangeLogModal').classList.remove('hidden');
+      $('readonlyChangeLogModal').classList.add('flex');
+    }
+
+    function closeReadonlyChangeLog() {
+      $('readonlyChangeLogModal').classList.add('hidden');
+      $('readonlyChangeLogModal').classList.remove('flex');
+    }
+
+    function annotationHtml(ann) {
+      const cards = Array.isArray(ann.logicCards) ? ann.logicCards : [];
+      return '<section id="readonly-ann-' + escapeHtml(ann.id) + '" class="readonly-section rounded-lg border border-slate-200 bg-white p-4" data-annotation-id="' + escapeHtml(ann.id) + '">' +
+        '<div class="mb-3 text-xs font-semibold text-blue-600">标注 ' + annotationNumber(ann) + '</div>' +
+        '<h4 class="text-sm font-semibold text-slate-800">' + escapeHtml(ann.label || ann.id) + '</h4>' +
+        '<p class="mt-1 text-xs text-slate-500">元素提示：' + escapeHtml(ann.selectorHint || '无') + '</p>' +
+        '<div class="mt-3 space-y-3">' + (cards.length ? cards.map(cardHtml).join('') : '<div class="rounded-md border border-dashed border-slate-300 px-3 py-4 text-center text-xs text-slate-500">暂无功能逻辑卡片。</div>') + '</div>' +
+      '</section>';
+    }
+
+    function cardHtml(card) {
+      return '<section class="rounded-lg border border-slate-200 bg-slate-50 p-3">' +
+        '<h5 class="text-xs font-semibold text-slate-700">' + escapeHtml(card.title || card.type || 'Logic') + '</h5>' +
+        '<div class="rich-readonly mt-2 text-sm leading-6 text-slate-700">' + richValueToHtml(card.content || '') + '</div>' +
+      '</section>';
+    }
+
+    async function renderMermaid() {
+      const source = $('mermaidSource')?.textContent || '';
+      const target = $('mermaidPreview');
+      if (!target) return;
+      if (!source.trim()) {
+        target.textContent = '暂无流程图。';
+        return;
+      }
+      try {
+        if (window.mermaid) {
+          mermaid.initialize({ startOnLoad: false, securityLevel: 'loose' });
+          const result = await mermaid.render('readonly-mermaid-' + Date.now(), source);
+          target.innerHTML = result.svg;
+        } else {
+          target.textContent = source;
+        }
+      } catch (error) {
+        target.textContent = source;
+      }
+    }
+
+    function frameDoc() {
+      try { return $('prototypeFrame').contentDocument; } catch (error) { return null; }
+    }
+
+    function frameMetrics(doc) {
+      const body = doc.body || doc.documentElement;
+      return {
+        width: Math.max(doc.documentElement.scrollWidth, body.scrollWidth, doc.documentElement.clientWidth, 1),
+        height: Math.max(doc.documentElement.scrollHeight, body.scrollHeight, doc.documentElement.clientHeight, 1)
+      };
+    }
+
+    function injectMarkers() {
+      const doc = frameDoc();
+      if (!doc || !doc.body || !doc.documentElement) {
+        window.setTimeout(injectMarkers, 120);
+        return;
+      }
+      if (!doc.getElementById('readonly-vpm-style')) {
+        const style = doc.createElement('style');
+        style.id = 'readonly-vpm-style';
+        style.textContent = '#readonly-vpm-region-layer,#readonly-vpm-marker-layer{position:absolute;left:0;top:0;z-index:2147483000;pointer-events:none}.readonly-vpm-marker{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;min-width:28px;height:28px;padding:0 8px;border-radius:999px;border:2px solid #fff;background:#2563eb;color:#fff;font:700 12px/24px Arial,sans-serif;text-align:center;box-shadow:0 10px 26px rgba(15,23,42,.24);cursor:pointer}.readonly-vpm-marker.is-active{background:#1d4ed8;box-shadow:0 0 0 5px rgba(37,99,235,.22),0 10px 26px rgba(15,23,42,.24)}.readonly-vpm-region{position:absolute;display:none;pointer-events:none;background:rgba(37,99,235,.07);outline:2px dashed rgba(37,99,235,.78)}.readonly-vpm-region.is-active{display:block}';
+        (doc.head || doc.documentElement).appendChild(style);
+      }
+      let regionLayer = doc.getElementById('readonly-vpm-region-layer');
+      let markerLayer = doc.getElementById('readonly-vpm-marker-layer');
+      if (!regionLayer) {
+        regionLayer = doc.createElement('div');
+        regionLayer.id = 'readonly-vpm-region-layer';
+        doc.body.appendChild(regionLayer);
+      }
+      if (!markerLayer) {
+        markerLayer = doc.createElement('div');
+        markerLayer.id = 'readonly-vpm-marker-layer';
+        doc.body.appendChild(markerLayer);
+      }
+      const metrics = frameMetrics(doc);
+      [regionLayer, markerLayer].forEach(layer => {
+        layer.style.width = metrics.width + 'px';
+        layer.style.height = metrics.height + 'px';
+        layer.innerHTML = '';
       });
-      copyOrDownload(lines.join('\n'), 'Markdown 已复制到剪贴板。', `${DOCUMENT_TITLE}.md`);
+      (READONLY_STATE.annotations || []).forEach((ann) => {
+        if (ann.type === 'region') {
+          const outline = doc.createElement('div');
+          outline.className = 'readonly-vpm-region' + (ann.id === selectedId ? ' is-active' : '');
+          outline.style.left = ((ann.x || 0) / 100 * metrics.width) + 'px';
+          outline.style.top = ((ann.y || 0) / 100 * metrics.height) + 'px';
+          outline.style.width = (((ann.w || 12) / 100) * metrics.width) + 'px';
+          outline.style.height = (((ann.h || 8) / 100) * metrics.height) + 'px';
+          regionLayer.appendChild(outline);
+        }
+        const marker = doc.createElement('button');
+        const markerX = ann.type === 'region' ? (ann.x || 0) + ((ann.w || 0) / 2) : ann.x;
+        const markerY = ann.type === 'region' ? (ann.y || 0) + ((ann.h || 0) / 2) : ann.y;
+        marker.type = 'button';
+        marker.className = 'readonly-vpm-marker' + (ann.id === selectedId ? ' is-active' : '');
+        marker.style.left = ((markerX || 50) / 100 * metrics.width) + 'px';
+        marker.style.top = ((markerY || 50) / 100 * metrics.height) + 'px';
+        marker.textContent = annotationNumber(ann);
+        marker.title = (ann.label || ann.id) + '：点击定位到 PRD';
+        marker.addEventListener('click', (event) => {
+          event.stopPropagation();
+          routeToAnnotation(ann.id);
+        });
+        markerLayer.appendChild(marker);
+      });
     }
 
-    function exportJson() {
-      copyOrDownload(JSON.stringify(state, null, 2), 'JSON 已复制到剪贴板。', `${DOCUMENT_TITLE}.json`);
+    function routeToAnnotation(id) {
+      selectedId = id;
+      document.querySelectorAll('.readonly-section').forEach(section => {
+        section.classList.toggle('is-active', section.dataset.annotationId === id);
+      });
+      const target = document.getElementById('readonly-ann-' + CSS.escape(id));
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      injectMarkers();
     }
 
-    function downloadText(text, filename) {
-      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    $('prototypeFrame').srcdoc = PROTOTYPE_HTML;
+    $('prototypeFrame').addEventListener('load', () => {
+      injectMarkers();
+      window.setTimeout(injectMarkers, 250);
+    });
+    $('readonlyChangeLogBtn').addEventListener('click', openReadonlyChangeLog);
+    $('closeReadonlyChangeLogBtn').addEventListener('click', closeReadonlyChangeLog);
+    $('readonlyChangeLogModal').addEventListener('click', (event) => {
+      if (event.target === $('readonlyChangeLogModal')) closeReadonlyChangeLog();
+    });
+    window.addEventListener('resize', injectMarkers);
+    renderPrd();
+  <\/script>
+</body>
+</html>`;
+    }
+
+    function downloadText(text, filename, mimeType = 'text/plain;charset=utf-8') {
+      const blob = new Blob([text], { type: mimeType });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -1230,17 +1928,6 @@
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-    }
-
-    async function copyOrDownload(text, message, filename) {
-      try {
-        if (!navigator.clipboard) throw new Error('Clipboard API unavailable.');
-        await navigator.clipboard.writeText(text);
-        $('status').textContent = message;
-      } catch (error) {
-        downloadText(text, filename || 'interactive-prd-export.txt');
-        $('status').textContent = '复制不可用，已自动下载导出文件。';
-      }
     }
 
     function escapeHtml(value) {
@@ -1260,15 +1947,43 @@
     for (const key of ['background', 'goals', 'journey', 'mermaid']) {
       fields[key].addEventListener('input', () => {
         state.global[key] = fields[key].value;
+        const fieldLabel = { background: '需求背景', goals: '业务目标', journey: '核心用户旅程', mermaid: 'Mermaid 流程图' }[key] || key;
+        recordChangeOnce(`global:${key}`, '更新全局 PRD', fieldLabel);
         persist('全局 PRD 已保存。');
         if (key === 'mermaid') renderMermaid();
       });
     }
 
-    $('pmNameInput').addEventListener('input', () => {
+    $('docTitle').addEventListener('click', () => showInlineEditor('docTitle', 'docTitleInput'));
+    $('docTitleInput').addEventListener('blur', commitDocumentTitle);
+    $('docTitleInput').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        $('docTitleInput').blur();
+      }
+      if (event.key === 'Escape') {
+        $('docTitleInput').value = currentDocumentTitle();
+        hideInlineEditor('docTitle', 'docTitleInput');
+      }
+    });
+
+    $('pmNameDisplay').addEventListener('click', () => showInlineEditor('pmNameDisplay', 'pmNameInput'));
+    $('pmNameInput').addEventListener('blur', commitProductManager);
+    $('pmNameInput').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        $('pmNameInput').blur();
+      }
+      if (event.key === 'Escape') {
+        $('pmNameInput').value = state.meta?.productManager || 'XXX';
+        hideInlineEditor('pmNameDisplay', 'pmNameInput');
+      }
+    });
+
+    fields.exportLogDraft.addEventListener('input', () => {
       state.meta = state.meta || {};
-      state.meta.productManager = $('pmNameInput').value.trim() || 'XXX';
-      persist('产品经理信息已保存。');
+      state.meta.exportLogDraft = fields.exportLogDraft.value;
+      persist('导出日志草稿已保存。');
     });
 
     $('prototypeFrame').srcdoc = prototypeSrcdoc();
@@ -1292,8 +2007,12 @@
     $('pointAnnotateBtn').addEventListener('click', () => setAnnotationMode(annotationMode === 'point' ? null : 'point'));
     $('regionAnnotateBtn').addEventListener('click', () => setAnnotationMode(annotationMode === 'region' ? null : 'region'));
     $('clearAnnotationsBtn').addEventListener('click', clearAnnotations);
-    $('exportMdBtn').addEventListener('click', exportMarkdown);
-    $('exportJsonBtn').addEventListener('click', exportJson);
+    $('exportReadonlyHtmlBtn').addEventListener('click', openExportLogModal);
+    $('cancelReadonlyExportBtn').addEventListener('click', closeExportLogModal);
+    $('confirmReadonlyExportBtn').addEventListener('click', exportReadonlyHtml);
+    $('exportLogModal').addEventListener('click', (event) => {
+      if (event.target === $('exportLogModal')) closeExportLogModal();
+    });
     window.addEventListener('resize', () => {
       if (frameReady) fitPrototype();
     });
